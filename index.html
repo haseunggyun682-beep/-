@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>좀비 타워 디펜스</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101820;color:#eef3f5;font-family:system-ui,sans-serif}header{padding:12px 14px;background:#172630;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}h1{font-size:20px;margin:0}.stats{display:flex;gap:12px;flex-wrap:wrap;font-size:14px}.wrap{max-width:1000px;margin:auto;padding:10px}.panel{background:#1a2a34;border:1px solid #344b58;border-radius:12px;padding:10px;margin-bottom:10px}.controls{display:flex;gap:7px;flex-wrap:wrap;align-items:center}button,select{background:#294453;color:white;border:1px solid #527080;border-radius:8px;padding:10px;font-size:14px}button:disabled{opacity:.4}button.active{background:#9a5528;border-color:#ffc078}canvas{display:block;width:100%;height:auto;background:#253b32;border:2px solid #536b60;border-radius:10px;touch-action:manipulation}.shop{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.towerbtn{min-height:70px;text-align:left;font-size:13px}.towerbtn b{display:block;font-size:14px}.small{font-size:12px;color:#b9c8cf}.log{height:75px;overflow:auto;font-size:12px;color:#c8d7dd}.row{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}.overlay{position:fixed;inset:0;background:#071017eF;display:flex;align-items:center;justify-content:center;padding:20px;z-index:4}.modal{max-width:480px;width:100%;background:#1b303b;border:1px solid #56707d;border-radius:16px;padding:22px;text-align:center}.modal h2{margin-top:0}.modal p{line-height:1.55;color:#d0dce1}.hidden{display:none}@media(max-width:560px){h1{font-size:17px}.stats{font-size:12px;gap:8px}.shop{grid-template-columns:repeat(2,minmax(0,1fr))}.towerbtn{min-height:62px;padding:8px}}
+</style></head>
+<body>
+<header><h1>🧟 좀비 타워 디펜스</h1><div class="stats"><span>❤️ 기지 <b id="hp">500</b></span><span>💵 <b id="money">500</b>$</span><span>🌊 웨이브 <b id="wave">0</b></span><span>☠️ 처치 <b id="kills">0</b></span></div></header>
+<div class="wrap">
+<div class="panel row"><div><b id="status">방어 준비 완료</b><div class="small" id="substatus">타워를 선택하고 맵의 빈 땅을 눌러 설치하세요.</div></div><div class="controls"><button id="start">전투 시작</button><button id="pause" disabled>일시정지</button><button id="speed" disabled>속도 1배</button><button id="reset">초기화</button></div></div>
+<canvas id="game" width="900" height="520"></canvas>
+<div class="panel"><div class="row"><b>🏗️ 타워 상점</b><span class="small">타워 선택 → 맵의 초록색 설치 구역 터치</span></div><div class="shop" id="shop"></div></div>
+<div class="panel"><div class="row"><b>선택한 타워</b><span class="small" id="selectedInfo">없음</span></div><div class="controls"><button id="upgrade" disabled>업그레이드</button><button id="sell" disabled>판매</button><button id="cancel">선택 취소</button></div><div class="small" style="margin-top:7px">타워를 설치한 뒤 타워를 누르면 업그레이드와 판매를 할 수 있습니다. 타워는 최대 5레벨입니다.</div></div>
+<div class="panel"><b>📋 전투 기록</b><div class="log" id="log">게임 준비 완료. 전투 시작 버튼을 누르면 웨이브 1이 시작됩니다.</div></div>
+</div>
+<div class="overlay" id="intro"><div class="modal"><h2>🧟 최후의 방어선</h2><p>좀비가 길을 따라 기지로 접근합니다. 타워를 설치해 모든 웨이브를 막으세요.<br><b>난이도: 어려움</b><br>기지 체력 500 · 시작 자금 500$ · 5웨이브마다 보스 등장</p><button id="begin">게임 준비 완료</button></div></div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+const path=[[-20,255],[130,255],[130,100],[340,100],[340,390],[555,390],[555,180],[760,180],[760,255],[920,255]];
+const defs=[
+{name:'기관총',cost:150,damage:5,range:125,rate:0.28,kind:'bullet',desc:'빠른 연사'},
+{name:'저격수',cost:200,damage:30,range:235,rate:1.35,kind:'sniper',desc:'긴 사거리'},
+{name:'대포',cost:300,damage:50,range:150,rate:1.8,kind:'splash',desc:'범위 공격'},
+{name:'화염방사기',cost:350,damage:8,range:92,rate:0.18,kind:'flame',desc:'지속 공격'},
+{name:'레이저',cost:600,damage:20,range:180,rate:0.65,kind:'laser',desc:'強력 관통'},
+{name:'로켓',cost:700,damage:100,range:210,rate:2.2,kind:'rocket',desc:'폭발 공격'}
+];
+let money=500,hp=500,wave=0,kills=0,zombies=[],towers=[],bullets=[],running=false,paused=false,spawnLeft=0,spawnTimer=0,between=0,speed=1,chosen=null,selected=null,last=0,gameOver=false;
+const shop=$('shop');
+defs.forEach((d,i)=>{let b=document.createElement('button');b.className='towerbtn';b.innerHTML=`<b>${d.name} · ${d.cost}$</b><span class="small">공격 ${d.damage} · 사거리 ${d.range}<br>${d.desc}</span>`;b.onclick=()=>{chosen=i;selected=null;refresh();};shop.appendChild(b);});
+function log(s){$('log').innerHTML=s+'<br>'+ $('log').innerHTML;}
+function updateUI(){
+$('hp').textContent=hp;$('money').textContent=money;$('wave').textContent=wave;$('kills').textContent=kills;
+$('start').disabled=running||gameOver;$('pause').disabled=!running;$('pause').textContent=paused?'계속':'일시정지';$('speed').disabled=!running;$('speed').textContent='속도 '+speed+'배';
+$('status').textContent=gameOver?'기지 함락':running?(paused?'전투 일시정지':'전투 진행 중'):'방어 준비 완료';
+$('substatus').textContent=running?`남은 출현 좀비: ${spawnLeft} · 전장 좀비: ${zombies.length}`:'타워를 선택하고 맵의 빈 땅을 눌러 설치하세요.';
+$('selectedInfo').textContent=selected?`${selected.name} Lv.${selected.level} · 공격력 ${Math.round(selected.damage)}`:'없음';
+$('upgrade').disabled=!selected||selected.level>=5||money<upgradeCost(selected);
+$('sell').disabled=!selected;
+[...shop.children].forEach((b,i)=>b.classList.toggle('active',chosen===i));
+}
+function upgradeCost(t){return Math.round(defs[t.type].cost*(.65+t.level*.45));}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function nearPath(x,y){for(let i=0;i<path.length-1;i++){let a=path[i],b=path[i+1],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy)));if(Math.hypot(x-a[0]-t*dx,y-a[1]-t*dy)<43)return true;}return false;}
+function place(x,y){if(chosen===null)return;let d=defs[chosen];if(money<d.cost){log('자금이 부족합니다.');return;}if(nearPath(x,y)||towers.some(t=>dist(t,{x,y})<40)){log('그 위치에는 설치할 수 없습니다.');return;}money-=d.cost;towers.push({x,y,type:chosen,name:d.name,damage:d.damage,range:d.range,rate:d.rate,cool:0,level:1});chosen=null;log(d.name+' 타워 설치 완료.');refresh();}
+function point(e){let r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*900/r.width,y:(e.clientY-r.top)*520/r.height};}
+canvas.addEventListener('pointerdown',e=>{let p=point(e);if(chosen!==null){place(p.x,p.y);return;}let t=[...towers].reverse().find(t=>dist(t,p)<22);selected=t||null;refresh();});
+function refresh(){updateUI();draw();}
+$('upgrade').onclick=()=>{if(!selected)return;let c=upgradeCost(selected);if(money<c)return;money-=c;selected.level++;selected.damage=Math.round(selected.damage*1.55);selected.range+=8;selected.rate*=.91;log(selected.name+' 타워가 레벨 '+selected.level+'로 강화되었습니다.');refresh();};
+$('sell').onclick=()=>{if(!selected)return;money+=Math.floor(defs[selected.type].cost*.55+(selected.level-1)*defs[selected.type].cost*.25);towers=towers.filter(t=>t!==selected);selected=null;refresh();};
+$('cancel').onclick=()=>{chosen=null;selected=null;refresh();};
+function startWave(){wave++;spawnLeft=wave%5===0?Math.max(1,Math.ceil(1+wave/5)):8+wave*2;spawnTimer=0;between=0;log('웨이브 '+wave+' 시작! 좀비 '+spawnLeft+'마리 접근 중.');updateUI();}
+$('start').onclick=()=>{if(!running&&!gameOver){running=true;paused=false;if(wave===0||between===0)startWave();updateUI();}};
+$('begin').onclick=()=>$('intro').classList.add('hidden');
+$('pause').onclick=()=>{paused=!paused;updateUI();};
+$('speed').onclick=()=>{speed=speed===1?2:speed===2?3:1;updateUI();};
+$('reset').onclick=()=>{money=500;hp=500;wave=0;kills=0;zombies=[];towers=[];bullets=[];running=false;paused=false;spawnLeft=0;between=0;speed=1;chosen=null;selected=null;gameOver=false;$('intro').classList.remove('hidden');log('새 게임을 준비했습니다.');refresh();};
+function spawn(){
+let boss=wave%5===0,kind=boss?'boss':Math.random()<(wave>=2?.25:.12)?'runner':Math.random()<(wave>=3?.18:.08)?'tank':'normal';
+let z={x:path[0][0],y:path[0][1],seg:0,progress:0,kind,hp:kind==='boss'?2000+wave*350:kind==='tank'?300+wave*45:kind==='runner'?25+wave*7:50+wave*12,max:0,speed:kind==='boss'?25:kind==='tank'?22:kind==='runner'?76:42,damage:kind==='boss'?100:kind==='tank'?35:kind==='runner'?5:10,r:kind==='boss'?21:kind==='tank'?17:kind==='runner'?10:13};z.max=z.hp;zombies.push(z);spawnLeft--;
+}
+function moveZombie(z,dt){let remain=z.speed*dt;while(remain>0&&z.seg<path.length-1){let a=path[z.seg],b=path[z.seg+1],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy),left=len-z.progress,step=Math.min(remain,left);z.progress+=step;remain-=step;z.x=a[0]+dx*(z.progress/len);z.y=a[1]+dy*(z.progress/len);if(z.progress>=len){z.seg++;z.progress=0;}}if(z.seg>=path.length-1){hp=Math.max(0,hp-z.damage);return true;}return false;}
+function shoot(t,z){let mult=1+(t.level-1)*.55;let damage=t.damage; if(t.type===2||t.type===5){bullets.push({x:t.x,y:t.y,target:z,damage:damage*mult,kind:t.type,life:1.2});}else{z.hp-=damage*mult;if(t.type===4){for(let other of zombies){if(other!==z&&dist(other,z)<32)other.hp-=damage*.45*mult;}}}}
+function tick(dt){if(!running||paused||gameOver)return;dt*=speed;
+if(spawnLeft>0){spawnTimer-=dt;if(spawnTimer<=0){spawn();spawnTimer=Math.max(.28,1.05-wave*.025);}}
+for(let z of zombies){if(moveZombie(z,dt))z.hp=0;}
+for(let t of towers){t.cool-=dt;if(t.cool<=0){let targets=zombies.filter(z=>z.hp>0&&dist(t,z)<=t.range).sort((a,b)=>(b.seg*1000+b.progress)-(a.seg*1000-a.progress));if(targets.length){shoot(t,targets[0]);t.cool=t.rate;}}}
+for(let b of bullets){b.life-=dt;if(!b.target||b.target.hp<=0)continue;let z=b.target,dx=z.x-b.x,dy=z.y-b.y,l=Math.hypot(dx,dy)||1,step=460*dt;b.x+=dx/l*Math.min(step,l);b.y+=dy/l*Math.min(step,l);if(l<step+z.r){if(b.kind===2){for(let q of zombies)if(dist(q,z)<55)q.hp-=b.damage;}else z.hp-=b.damage;b.life=0;}}
+bullets=bullets.filter(b=>b.life>0);let before=zombies.length;zombies=zombies.filter(z=>{if(z.hp<=0){if(z.max>0){kills++;money+=z.kind==='boss'?250:z.kind==='tank'?35:z.kind==='runner'?12:15;}return false;}return true;});
+if(hp<=0){gameOver=true;running=false;log('기지가 함락되었습니다. 최종 웨이브: '+wave);$('intro').classList.remove('hidden');$('intro').querySelector('h2').textContent='💥 기지 함락';$('intro').querySelector('p').innerHTML='최종 웨이브: '+wave+'<br>처치한 좀비: '+kills+'마리<br>초기화 버튼으로 다시 도전하세요.';}
+if(spawnLeft===0&&zombies.length===0&&!gameOver){running=false;between=1;money+=75+wave*10;log('웨이브 '+wave+' 방어 성공! 보상 '+(75+wave*10)+'$.');}
+updateUI();}
+function draw(){
+ctx.clearRect(0,0,900,520);ctx.fillStyle='#294235';ctx.fillRect(0,0,900,520);
+for(let i=0;i<900;i+=45)for(let j=0;j<520;j+=45){ctx.fillStyle=((i+j)/45)%2?'#2c4739':'#304b3c';ctx.fillRect(i,j,43,43);}
+ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle='#b3a17a';ctx.lineWidth=78;ctx.beginPath();path.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.stroke();
+ctx.strokeStyle='#d5c59d';ctx.lineWidth=3;ctx.setLineDash([13,15]);ctx.beginPath();path.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.stroke();ctx.setLineDash([]);
+ctx.fillStyle='#b6c7d0';ctx.fillRect(785,210,70,90);ctx.fillStyle='#1b2d36';ctx.fillRect(795,220,50,70);ctx.fillStyle='white';ctx.font='bold 15px sans-serif';ctx.fillText('기지',800,205);
+if(chosen!==null){ctx.fillStyle='#7ee59a';ctx.font='14px sans-serif';ctx.fillText(defs[chosen].name+' 설치 위치 선택',15,25);}
+for(let t of towers){ctx.beginPath();ctx.arc(t.x,t.y,18,0,Math.PI*2);ctx.fillStyle=['#aab4bb','#d8d1bd','#9c9c9c','#d66a32','#62c8ed','#c5a0ef'][t.type];ctx.fill();ctx.strokeStyle=selected===t?'#fff36b':'#17252b';ctx.lineWidth=3;ctx.stroke();ctx.fillStyle='#17252b';ctx.font='bold 12px sans-serif';ctx.textAlign='center';ctx.fillText(['M','S','C','F','L','R'][t.type],t.x,t.y+4);ctx.fillStyle='white';ctx.font='11px sans-serif';ctx.fillText('Lv'+t.level,t.x,t.y-24);if(selected===t){ctx.beginPath();ctx.arc(t.x,t.y,t.range,0,Math.PI*2);ctx.strokeStyle='#fff36b88';ctx.lineWidth=2;ctx.stroke();}}
+for(let z of zombies){ctx.beginPath();ctx.arc(z.x,z.y,z.r,0,Math.PI*2);ctx.fillStyle=z.kind==='boss'?'#8c1f29':z.kind==='tank'?'#596b42':z.kind==='runner'?'#c0a45d':'#759b68';ctx.fill();ctx.strokeStyle='#17251d';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#fff';ctx.fillRect(z.x-16,z.y-z.r-9,32,4);ctx.fillStyle='#d43d3d';ctx.fillRect(z.x-16,z.y-z.r-9,32*Math.max(0,z.hp/z.max),4);ctx.fillStyle='white';ctx.font='10px sans-serif';ctx.textAlign='center';ctx.fillText(z.kind==='boss'?'BOSS':z.kind==='tank'?'T':z.kind==='runner'?'R':'Z',z.x,z.y+3);}
+for(let b of bullets){ctx.beginPath();ctx.arc(b.x,b.y,5,0,Math.PI*2);ctx.fillStyle=b.kind===5?'#d6a9ff':b.kind===2?'#ffb45a':'#fff';ctx.fill();}
+ctx.textAlign='left';}
+function loop(ts){let dt=Math.min(.05,(ts-last)/1000||0);last=ts;tick(dt);draw();requestAnimationFrame(loop);}
+refresh();requestAnimationFrame(loop);
+})();
+</script></body></html>
